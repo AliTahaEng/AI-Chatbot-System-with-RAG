@@ -1,29 +1,27 @@
-import os
-import json
-import uuid
-from typing import List, Dict, Any, Optional
-import google.generativeai as genai
-import chromadb
-from chromadb.config import Settings
-from sentence_transformers import SentenceTransformer
 import logging
+import uuid
+from typing import Any, Callable, Dict, List, Optional
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
+import chromadb
+from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+
 logger = logging.getLogger(__name__)
 
 class RAGService:
-    def __init__(self, gemini_api_key: str, chroma_persist_directory: str = "./chroma_db"):
+    def __init__(self, gemini_client: Any, model: str, chroma_persist_directory: str,
+                 embed: Optional[Callable[[List[str]], Any]] = None):
         """
-        Initialize RAG service with Gemini API and ChromaDB
+        Initialize RAG service with a Gemini client and ChromaDB
         
         Args:
-            gemini_api_key: Google Gemini API key
+            gemini_client: google.genai.Client
+            model: Name of the Gemini model that writes the answers
             chroma_persist_directory: Directory to persist ChromaDB data
+            embed: Turns texts into vectors. By default all-MiniLM-L6-v2 on this machine,
+                downloaded by ChromaDB the first time it is used
         """
-        # Configure Gemini API
-        genai.configure(api_key=gemini_api_key)
-        self.gemini_model = genai.GenerativeModel('gemini-1.5-flash')
+        self.gemini_client = gemini_client
+        self.model = model
         
         # Initialize ChromaDB
         self.chroma_client = chromadb.PersistentClient(path=chroma_persist_directory)
@@ -32,8 +30,7 @@ class RAGService:
             metadata={"hnsw:space": "cosine"}
         )
         
-        # Initialize sentence transformer for embeddings
-        self.embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
+        self.embed = embed or DefaultEmbeddingFunction()
         
         logger.info("RAG Service initialized successfully")
     
@@ -48,8 +45,7 @@ class RAGService:
             List of embedding vectors
         """
         try:
-            embeddings = self.embedding_model.encode(texts)
-            return embeddings.tolist()
+            return [list(map(float, vector)) for vector in self.embed(texts)]
         except Exception as e:
             logger.error(f"Error generating embeddings: {str(e)}")
             raise
@@ -146,7 +142,7 @@ class RAGService:
             if context_documents:
                 context = "\n\nRelevant Documents:\n"
                 for i, doc in enumerate(context_documents, 1):
-                    context += f"\n{i}. {doc['text'][:500]}...\n"
+                    context += f"\n{i}. {doc['text']}\n"
             
             # Build conversation history
             history_context = ""
@@ -167,7 +163,7 @@ User Question: {query}
 Please provide a comprehensive and accurate response based on the available information. If the context doesn't contain enough information to fully answer the question, please say so and provide what information you can."""
             
             # Generate response using Gemini
-            response = self.gemini_model.generate_content(prompt)
+            response = self.gemini_client.models.generate_content(model=self.model, contents=prompt)
             
             logger.info("Generated response using Gemini API")
             return response.text

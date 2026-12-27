@@ -1,59 +1,78 @@
+import logging
 import os
-import sys
-# DON'T CHANGE THIS !!!
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from pathlib import Path
 
-from flask import Flask, send_from_directory
-from flask_cors import CORS
-from src.models.user import db
-from src.models.conversation import Conversation, Message
-from src.models.document import Document
-from src.routes.user import user_bp
-from src.routes.chat import chat_bp, init_services
+from dotenv import load_dotenv
+from flask import Flask, jsonify, send_from_directory
+from werkzeug.exceptions import HTTPException
 
-app = Flask(__name__, static_folder=os.path.join(os.path.dirname(__file__), 'static'))
-app.config['SECRET_KEY'] = 'asdf#FGSgvasgf$5$WGT'
+from src.models.conversation import Conversation, Message  # noqa: F401 - creates the tables
+from src.models.db import db
+from src.models.document import Document  # noqa: F401 - creates the table
+from src.routes.chat import chat_bp
 
-# Enable CORS for all routes
-CORS(app)
+BACKEND = Path(__file__).parent.parent
+DEFAULT_MODEL = 'gemini-3.8-flash'
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
-# Register blueprints
-app.register_blueprint(user_bp, url_prefix='/api')
-app.register_blueprint(chat_bp, url_prefix='/api')
+logger = logging.getLogger(__name__)
 
-# Database configuration
-app.config['SQLALCHEMY_DATABASE_URI'] = f"sqlite:///{os.path.join(os.path.dirname(__file__), 'database', 'app.db')}"
-app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-db.init_app(app)
 
-# Initialize database and services
-with app.app_context():
-    db.create_all()
-    
-    # Initialize RAG services with Gemini API key
-    gemini_api_key = os.getenv('GEMINI_API_KEY')
-    if gemini_api_key:
-        init_services(gemini_api_key)
-        print("RAG services initialized successfully")
-    else:
-        print("WARNING: GEMINI_API_KEY environment variable not set. RAG functionality will not work.")
+def create_app(data_dir: Path, rag_service=None, document_processor=None) -> Flask:
+    """Build the application. Without the two services everything works except chat and uploads."""
+    data_dir.mkdir(parents=True, exist_ok=True)
+    app = Flask(__name__, static_folder=None)
+    app.config['SQLALCHEMY_DATABASE_URI'] = f"sqlite:///{data_dir / 'app.db'}"
+    app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_BYTES
+    app.config['UPLOAD_DIR'] = data_dir / 'uploads'
+    app.extensions['rag_service'] = rag_service
+    app.extensions['document_processor'] = document_processor
 
-@app.route('/', defaults={'path': ''})
-@app.route('/<path:path>')
-def serve(path):
-    static_folder_path = app.static_folder
-    if static_folder_path is None:
-            return "Static folder not configured", 404
+    db.init_app(app)
+    with app.app_context():
+        db.create_all()
 
-    if path != "" and os.path.exists(os.path.join(static_folder_path, path)):
-        return send_from_directory(static_folder_path, path)
-    else:
-        index_path = os.path.join(static_folder_path, 'index.html')
-        if os.path.exists(index_path):
-            return send_from_directory(static_folder_path, 'index.html')
-        else:
-            return "index.html not found", 404
+    app.register_blueprint(chat_bp, url_prefix='/api')
+
+    @app.errorhandler(HTTPException)
+    def http_error(error):
+        return jsonify({'error': error.description}), error.code
+
+    # The built frontend, when there is one (npm run build puts it here)
+    static_dir = Path(__file__).parent / 'static'
+
+    @app.route('/', defaults={'path': 'index.html'})
+    @app.route('/<path:path>')
+    def frontend(path):
+        return send_from_directory(static_dir, path)
+
+    return app
+
+
+def create_app_from_environment() -> Flask:
+    load_dotenv(BACKEND / '.env')
+    data_dir = Path(os.getenv('DATA_DIR') or BACKEND / 'data').resolve()
+    api_key = os.getenv('GEMINI_API_KEY')
+    if not api_key:
+        logger.warning('GEMINI_API_KEY is not set: chat and uploads are off')
+        return create_app(data_dir)
+
+    from google import genai
+    from google.genai import types
+
+    from src.services.document_processor import DocumentProcessor
+    from src.services.rag_service import RAGService
+
+    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60_000))
+    model = os.getenv('GEMINI_MODEL') or DEFAULT_MODEL
+    return create_app(
+        data_dir,
+        RAGService(client, model, str(data_dir / 'chroma')),
+        DocumentProcessor(client, model),
+    )
 
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    logging.basicConfig(level=logging.INFO)
+    # There is no login, so only this machine may connect
+    create_app_from_environment().run(host='127.0.0.1', port=int(os.getenv('PORT') or 8000))

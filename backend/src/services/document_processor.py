@@ -1,27 +1,24 @@
-import os
-import json
-import uuid
-from typing import List, Dict, Any, Optional
-from PIL import Image
-import PyPDF2
-from docx import Document as DocxDocument
-import google.generativeai as genai
 import logging
+import os
+from typing import Any, Dict, List
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
+from docx import Document as DocxDocument
+from PIL import Image
+from pypdf import PdfReader
+
 logger = logging.getLogger(__name__)
 
 class DocumentProcessor:
-    def __init__(self, gemini_api_key: str):
+    def __init__(self, gemini_client: Any, model: str):
         """
-        Initialize document processor with Gemini API for image analysis
+        Initialize document processor with a Gemini client for image analysis
         
         Args:
-            gemini_api_key: Google Gemini API key
+            gemini_client: google.genai.Client
+            model: Name of a Gemini model that reads images
         """
-        genai.configure(api_key=gemini_api_key)
-        self.vision_model = genai.GenerativeModel('gemini-1.5-flash')
+        self.gemini_client = gemini_client
+        self.model = model
         logger.info("Document Processor initialized successfully")
     
     def extract_text_from_pdf(self, file_path: str) -> str:
@@ -37,7 +34,7 @@ class DocumentProcessor:
         try:
             text = ""
             with open(file_path, 'rb') as file:
-                pdf_reader = PyPDF2.PdfReader(file)
+                pdf_reader = PdfReader(file)
                 for page in pdf_reader.pages:
                     text += page.extract_text() + "\n"
             
@@ -118,7 +115,7 @@ TEXT_CONTENT: [any text found in the image]
 KEY_INFO: [important information or data]"""
             
             # Generate content using Gemini Vision
-            response = self.vision_model.generate_content([prompt, image])
+            response = self.gemini_client.models.generate_content(model=self.model, contents=[prompt, image])
             
             logger.info(f"Analyzed image with Gemini: {len(response.text)} characters")
             return response.text
@@ -209,9 +206,9 @@ KEY_INFO: [important information or data]"""
                 if chunk:
                     chunks.append(chunk)
                 
-                start = end - overlap
-                if start >= len(text):
+                if end >= len(text):
                     break
+                start = end - overlap
             
             logger.info(f"Split text into {len(chunks)} chunks")
             return chunks
