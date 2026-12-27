@@ -4,7 +4,6 @@ import { Input } from '@/components/ui/input.jsx'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card.jsx'
 import { Badge } from '@/components/ui/badge.jsx'
 import { ScrollArea } from '@/components/ui/scroll-area.jsx'
-import { Separator } from '@/components/ui/separator.jsx'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs.jsx'
 import { 
   MessageCircle, 
@@ -20,7 +19,15 @@ import {
   BarChart3
 } from 'lucide-react'
 
-const API_BASE_URL = 'http://localhost:5000/api'
+const API_BASE_URL = '/api'
+
+// The JSON of an answer, or an error with the reason the server gave
+async function request(path, options) {
+  const response = await fetch(`${API_BASE_URL}${path}`, options)
+  const data = response.status === 204 ? null : await response.json()
+  if (!response.ok) throw new Error(data.error)
+  return data
+}
 
 function App() {
   const [conversations, setConversations] = useState([])
@@ -43,18 +50,9 @@ function App() {
     scrollToBottom()
   }, [messages])
 
-  // Load initial data
-  useEffect(() => {
-    loadConversations()
-    loadDocuments()
-    loadStats()
-  }, [])
-
   const loadConversations = async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/conversations`)
-      const data = await response.json()
-      setConversations(data)
+      setConversations(await request('/conversations'))
     } catch (error) {
       console.error('Error loading conversations:', error)
     }
@@ -62,9 +60,7 @@ function App() {
 
   const loadDocuments = async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/documents`)
-      const data = await response.json()
-      setDocuments(data)
+      setDocuments(await request('/documents'))
     } catch (error) {
       console.error('Error loading documents:', error)
     }
@@ -72,36 +68,40 @@ function App() {
 
   const loadStats = async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/stats`)
-      const data = await response.json()
-      setStats(data)
+      setStats(await request('/stats'))
     } catch (error) {
       console.error('Error loading stats:', error)
     }
   }
 
+  // Load initial data
+  useEffect(() => {
+    loadConversations()
+    loadDocuments()
+    loadStats()
+  }, [])
+
   const createNewConversation = async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/conversations`, {
+      const newConv = await request('/conversations', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ title: 'New Conversation' }),
       })
-      const newConv = await response.json()
       setConversations([newConv, ...conversations])
       setCurrentConversation(newConv)
       setMessages([])
     } catch (error) {
       console.error('Error creating conversation:', error)
+      alert(`No new conversation: ${error.message}`)
     }
   }
 
   const loadConversation = async (conversationId) => {
     try {
-      const response = await fetch(`${API_BASE_URL}/conversations/${conversationId}`)
-      const data = await response.json()
+      const data = await request(`/conversations/${conversationId}`)
       setCurrentConversation(data)
       setMessages(data.messages || [])
     } catch (error) {
@@ -126,15 +126,13 @@ function App() {
     setMessages(prev => [...prev, tempUserMessage])
 
     try {
-      const response = await fetch(`${API_BASE_URL}/conversations/${currentConversation.id}/messages`, {
+      const data = await request(`/conversations/${currentConversation.id}/messages`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ message: userMessage }),
       })
-      const data = await response.json()
-      
       // Replace temp message with actual messages from server
       setMessages(prev => [
         ...prev.slice(0, -1), // Remove temp message
@@ -146,8 +144,10 @@ function App() {
       loadConversations()
     } catch (error) {
       console.error('Error sending message:', error)
-      // Remove temp message on error
+      // Remove temp message on error, and give the text back
       setMessages(prev => prev.slice(0, -1))
+      setNewMessage(userMessage)
+      alert(`No answer: ${error.message}`)
     } finally {
       setIsLoading(false)
     }
@@ -162,22 +162,16 @@ function App() {
     formData.append('file', file)
 
     try {
-      const response = await fetch(`${API_BASE_URL}/documents`, {
+      const data = await request('/documents', {
         method: 'POST',
         body: formData,
       })
-      const data = await response.json()
-      
-      if (response.ok) {
-        loadDocuments()
-        loadStats()
-        alert(`Document uploaded successfully! Created ${data.chunks_created} chunks for search.`)
-      } else {
-        alert(`Error uploading file: ${data.error}`)
-      }
+      loadDocuments()
+      loadStats()
+      alert(`Document uploaded successfully! Created ${data.chunks_created} chunks for search.`)
     } catch (error) {
       console.error('Error uploading file:', error)
-      alert('Error uploading file')
+      alert(`Error uploading file: ${error.message}`)
     } finally {
       setUploadingFile(false)
       if (fileInputRef.current) {
@@ -190,7 +184,7 @@ function App() {
     if (!confirm('Are you sure you want to delete this document?')) return
 
     try {
-      await fetch(`${API_BASE_URL}/documents/${documentId}`, {
+      await request(`/documents/${documentId}`, {
         method: 'DELETE',
       })
       loadDocuments()
@@ -204,7 +198,7 @@ function App() {
     if (!confirm('Are you sure you want to delete this conversation?')) return
 
     try {
-      await fetch(`${API_BASE_URL}/conversations/${conversationId}`, {
+      await request(`/conversations/${conversationId}`, {
         method: 'DELETE',
       })
       loadConversations()
@@ -229,7 +223,7 @@ function App() {
   }
 
   return (
-    <div className="flex h-screen bg-gray-50">
+    <div className="flex h-screen overflow-hidden bg-gray-50">
       {/* Sidebar */}
       <div className="w-80 bg-white border-r border-gray-200 flex flex-col">
         <div className="p-4 border-b border-gray-200">
@@ -240,8 +234,8 @@ function App() {
           </Button>
         </div>
 
-        <Tabs defaultValue="conversations" className="flex-1 flex flex-col">
-          <TabsList className="grid w-full grid-cols-3 m-4">
+        <Tabs defaultValue="conversations" className="flex-1 min-h-0 flex flex-col">
+          <TabsList className="grid grid-cols-3 m-4">
             <TabsTrigger value="conversations">
               <MessageCircle className="h-4 w-4 mr-1" />
               Chats
@@ -256,7 +250,7 @@ function App() {
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="conversations" className="flex-1 px-4">
+          <TabsContent value="conversations" className="flex-1 min-h-0 px-4">
             <ScrollArea className="h-full">
               {conversations.map((conv) => (
                 <Card 
@@ -295,7 +289,7 @@ function App() {
             </ScrollArea>
           </TabsContent>
 
-          <TabsContent value="documents" className="flex-1 px-4">
+          <TabsContent value="documents" className="flex-1 min-h-0 flex-col px-4 data-[state=active]:flex">
             <div className="mb-4">
               <input
                 ref={fileInputRef}
@@ -304,7 +298,7 @@ function App() {
                 accept=".pdf,.docx,.txt,.jpg,.jpeg,.png,.gif,.bmp,.webp"
                 className="hidden"
               />
-              <Button 
+              <Button
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploadingFile}
                 className="w-full"
@@ -313,7 +307,7 @@ function App() {
                 {uploadingFile ? 'Uploading...' : 'Upload Document'}
               </Button>
             </div>
-            <ScrollArea className="h-full">
+            <ScrollArea className="flex-1 min-h-0">
               {documents.map((doc) => (
                 <Card key={doc.id} className="mb-2">
                   <CardContent className="p-3">
@@ -381,7 +375,7 @@ function App() {
       </div>
 
       {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col">
+      <div className="flex-1 min-w-0 flex flex-col">
         {currentConversation ? (
           <>
             {/* Chat Header */}
@@ -393,7 +387,7 @@ function App() {
             </div>
 
             {/* Messages */}
-            <ScrollArea className="flex-1 p-4">
+            <ScrollArea className="flex-1 min-h-0 p-4">
               <div className="space-y-4">
                 {messages.map((message) => (
                   <div

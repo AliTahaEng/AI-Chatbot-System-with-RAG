@@ -9,4 +9,12 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  server: {
+    proxy: { "/api": "http://127.0.0.1:8000" },
+  },
+  build: {
+    // Flask serves the built page from here
+    outDir: "../backend/src/static",
+    emptyOutDir: true,
+  },
 })
