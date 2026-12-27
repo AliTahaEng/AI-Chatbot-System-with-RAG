@@ -9,6 +9,7 @@ from werkzeug.exceptions import HTTPException
 from src.models.conversation import Conversation, Message, now
 from src.models.db import db
 from src.models.document import Document
+from src.services.document_processor import UnreadableText
 
 MAX_MESSAGE_LENGTH = 10_000
 
@@ -236,6 +237,9 @@ def upload_document():
         
     except HTTPException:
         raise
+    except UnreadableText as e:
+        os.remove(file_path)
+        return jsonify({'error': str(e)}), 422
     except Exception as e:
         logger.error(f"Error uploading document: {str(e)}")
         db.session.rollback()

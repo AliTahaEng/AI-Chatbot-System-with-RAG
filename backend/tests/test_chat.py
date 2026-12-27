@@ -69,6 +69,18 @@ def test_the_text_of_each_file_type_is_read(client, name, content):
     assert 'Invoice 42 from a' in response.json['document']['content_preview']
 
 
+@pytest.mark.parametrize('encoding', ['utf-8', 'utf-8-sig', 'utf-16'])
+def test_arabic_text_is_read_as_it_was_saved(client, encoding):
+    response = upload(client, 'سياسة.txt', 'مدة الإرجاع ثلاثون يوماً'.encode(encoding))
+    assert response.json['document']['content_preview'] == 'مدة الإرجاع ثلاثون يوماً'
+
+
+def test_a_text_in_an_unknown_encoding_says_what_to_do(client, data_dir):
+    response = upload(client, 'old.txt', 'مدة الإرجاع ثلاثون يوماً'.encode('windows-1256'))
+    assert response.status_code == 422 and 'UTF-8' in response.json['error']
+    assert list((data_dir / 'uploads').iterdir()) == []
+
+
 def test_a_picture_is_described_by_the_model(client, gemini):
     gemini.answer = 'DESCRIPTION: a red square'
     file = io.BytesIO()

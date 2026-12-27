@@ -8,6 +8,10 @@ from pypdf import PdfReader
 
 logger = logging.getLogger(__name__)
 
+class UnreadableText(ValueError):
+    """A text file in an encoding that cannot be told; the message is for the user."""
+
+
 class DocumentProcessor:
     def __init__(self, gemini_client: Any, model: str):
         """
@@ -79,12 +83,16 @@ class DocumentProcessor:
             File content
         """
         try:
-            with open(file_path, 'r', encoding='utf-8') as file:
-                text = file.read()
+            # Notepad marks the start of a file; without the mark it is taken for UTF-8
+            with open(file_path, 'rb') as file:
+                raw = file.read()
+            text = raw.decode('utf-16' if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig')
             
             logger.info(f"Extracted text from TXT: {len(text)} characters")
             return text.strip()
             
+        except UnicodeDecodeError:
+            raise UnreadableText('This text file is not saved as UTF-8. Save it again as UTF-8 and upload it')
         except Exception as e:
             logger.error(f"Error extracting text from TXT: {str(e)}")
             raise
