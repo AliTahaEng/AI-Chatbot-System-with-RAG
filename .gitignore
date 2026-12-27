@@ -1,0 +1,23 @@
+# Keys
+.env
+
+# What the app stores: conversations, uploaded files, vectors
+data/
+chroma_db/
+uploads/
+*.db
+*.sqlite3
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Frontend
+node_modules/
+dist/
+backend/src/static/
+
+.DS_Store
